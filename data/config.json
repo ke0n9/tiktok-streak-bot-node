@@ -1,0 +1,11 @@
+{
+  "MESSAGE_TO_SEND": "🔥",
+  "TARGET_USERS": [""],
+  "TARGET_SEND_TIME_HM": [12, 0],
+  "COOKIES_FILE": "cookies.json",
+  "LOG_FILENAME": "data/tiktok_bot.log",
+  "TEST_MODE": false,
+  "TELEGRAM_BOT_TOKEN": "",
+  "TELEGRAM_ADMIN_IDS": [],
+  "TELEGRAM_NOTIFY": true
+}
