@@ -1,0 +1,14 @@
+{
+  "name": "tiktok-streak-bot-node",
+  "version": "1.0.0",
+  "description": "Node.js port of theremila/tiktok-streak-bot - personal TikTok DM streak scheduler. Zero npm dependencies.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "oneshot": "node index.js --oneshot",
+    "force": "node index.js --force",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18.17" },
+  "license": "MIT"
+}
