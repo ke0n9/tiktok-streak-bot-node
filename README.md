@@ -119,5 +119,36 @@ Only whitelisted admin IDs are served — everyone else is silently ignored.
 No `TZ` variable in your egg? Add this as line 2 of `index.js`:
 `process.env.TZ = 'Asia/Jakarta';`
 
-<details>
-<summary>🗂️ Project structure</summary>
+## 🗂️ Project structure
+
+```text
+index.js            entry point: scheduler + logger + status server
+src/protobuf.js     protobuf encode/decode (BigInt-safe)
+src/signing.js      per-request ES256 proofs (dpop+jwt)
+src/auth.js         cookies, session login, web params, HTTP client
+src/config.js       config loading & validation
+src/inbox.js        conversations + DM sending
+src/streaks.js      streak status + restore
+src/bot.js          cycle orchestration (anti-overlap lock)
+src/telegram.js     Telegram remote (long polling)
+test/               unit tests (node --test)
+data/               your config + cookies (from .example)
+```
+
+## 🔐 Security
+
+- **Never commit `data/cookies.json` or `data/config.json`** — they hold full account access and the bot token. `.gitignore` excludes them, but manual web uploads bypass it; only the `.example` files belong in this repo.
+- Token leaked? `/revoke` in BotFather. Cookies leaked? Log out all TikTok sessions.
+- Session expired → `/status` replies `bad session` → re-export fresh cookies.
+- Run one instance per bot token.
+
+## ⚠️ Disclaimer
+
+This project automates a private TikTok API and may violate TikTok's Terms of Service.
+Personal use only — one message per friend per day, never spam.
+Any restriction on your account is your own responsibility.
+
+## 🙏 Credits
+
+Original Python project: [theremila/tiktok-streak-bot](https://github.com/theremila/tiktok-streak-bot) by **theremila**.
+This Node.js port + Telegram control is released under the **MIT License** — see [LICENSE](LICENSE).
