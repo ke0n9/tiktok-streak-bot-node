@@ -1,6 +1,9 @@
 'use strict';
-// Entry point: scheduler harian + kontrol Telegram + mode sekali jalan.
-// Node.js >= 18.17, tanpa dependensi npm.
+// Force timezone here if your host defaults to another zone (e.g. Europe/London).
+// Delete this line (or change the value) if you prefer to follow the TZ env variable.
+process.env.TZ = 'Asia/Jakarta';
+// Entry point: daily scheduler + Telegram control + one-shot modes.
+// Node.js >= 18.17, zero npm dependencies.
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -11,7 +14,7 @@ const { TelegramController, loadSettings } = require('./src/telegram');
 function createLogger(logFile) {
   fs.mkdirSync(path.dirname(path.resolve(logFile)), { recursive: true });
   const stream = fs.createWriteStream(logFile, { flags: 'a' });
-  stream.on('error', () => {}); // kegagalan tulis log tidak boleh menjatuhkan bot
+  stream.on('error', () => {}); // a log write failure must never kill the bot
   const p = (n, w = 2) => String(n).padStart(w, '0');
   const stamp = () => {
     const d = new Date();
@@ -73,7 +76,7 @@ async function main() {
   const port = Number(process.env.SERVER_PORT || process.env.PORT || 0);
   if (port > 0) startStatusServer(bot, log, port);
 
-  // Kontrol Telegram (opsional): aktif kalau TELEGRAM_BOT_TOKEN diisi.
+  // Optional Telegram control: enabled when TELEGRAM_BOT_TOKEN is set.
   const tgSettings = loadSettings();
   let tg = null;
   if (tgSettings.token) {
@@ -91,17 +94,17 @@ async function main() {
     log.info('RUN_ON_START=1: executing one cycle now.');
     try {
       const n = await bot.runCycle(false, log.info);
-      if (tg) await tg.notifyAdmins(`✅ Siklus awal selesai: ${n} aksi.`);
+      if (tg) await tg.notifyAdmins(`✅ Startup cycle finished: ${n} action(s).`);
     } catch (e) {
       log.error(`Startup cycle failed: ${e.message}`);
-      if (tg) await tg.notifyAdmins(`❌ Siklus awal gagal: ${e.message}`);
+      if (tg) await tg.notifyAdmins(`❌ Startup cycle failed: ${e.message}`);
     }
   }
 
   let lastRunDate = null;
   let timer = null;
   const tick = async () => {
-    const { hour, minute } = config.targetSendTime; // dibaca tiap tick agar /time langsung berlaku
+    const { hour, minute } = config.targetSendTime; // read each tick so /time applies live
     const now = new Date();
     const target = new Date(now); target.setHours(hour, minute, 0, 0);
     const windowEnd = new Date(target.getTime() + 2 * 60 * 1000);
@@ -111,10 +114,10 @@ async function main() {
       let summary;
       try {
         const n = await bot.runCycle(false, log.info);
-        summary = `✅ Siklus terjadwal selesai: ${n} aksi.`;
+        summary = `✅ Scheduled cycle finished: ${n} action(s).`;
       } catch (e) {
         log.error(`Unhandled error in scheduled cycle: ${e.message}`);
-        summary = `❌ Siklus terjadwal gagal: ${e.message}`;
+        summary = `❌ Scheduled cycle failed: ${e.message}`;
       } finally {
         lastRunDate = dateKey;
         log.info(`Cycle finished. Next scheduled trigger: tomorrow at ${hmNow()}`);
