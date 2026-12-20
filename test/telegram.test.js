@@ -33,7 +33,7 @@ const makeTg = (bot, configPath, admins = [42]) => {
 const msg = (text, from = 42, chat = 42) => ({ text, from: { id: from }, chat: { id: chat } });
 const lastText = tg => tg.sent[tg.sent.length - 1][1].text;
 
-test('settings: env menang atas file, admin didedupe', () => {
+test('settings: env overrides file, admins deduped', () => {
   const p = tmpConfig();
   fs.writeFileSync(p, JSON.stringify({ TELEGRAM_BOT_TOKEN: 'FILE', TELEGRAM_ADMIN_IDS: [7], TELEGRAM_NOTIFY: false }));
   process.env.TELEGRAM_BOT_TOKEN = 'ENV';
@@ -41,9 +41,9 @@ test('settings: env menang atas file, admin didedupe', () => {
   const s = loadSettings(p);
   assert.equal(s.token, 'ENV');
   assert.deepEqual(s.admins, [1, 2]);
-  assert.equal(s.notify, false); // env TELEGRAM_NOTIFY tidak diset -> nilai file yang berlaku
+  assert.equal(s.notify, false); // TELEGRAM_NOTIFY env unset -> file value applies
   process.env.TELEGRAM_NOTIFY = '1';
-  assert.equal(loadSettings(p).notify, true); // env diset -> env menang atas file
+  assert.equal(loadSettings(p).notify, true); // env set -> env wins over file
   delete process.env.TELEGRAM_NOTIFY;
   delete process.env.TELEGRAM_BOT_TOKEN;
   delete process.env.TELEGRAM_ADMIN_IDS;
@@ -53,38 +53,38 @@ test('settings: env menang atas file, admin didedupe', () => {
   assert.equal(f.notify, false);
 });
 
-test('patchConfig: merge dan buat file', () => {
+test('patchConfig: merges and creates file', () => {
   const p = tmpConfig();
   patchConfig({ A: 1 }, p);
   patchConfig({ B: 2 }, p);
   assert.deepEqual(JSON.parse(fs.readFileSync(p, 'utf8')), { A: 1, B: 2 });
 });
 
-test('keamanan: /id untuk semua orang, perintah lain hanya admin', async () => {
+test('security: /id for everyone, other commands admin-only', async () => {
   const tg = makeTg(makeBot(), tmpConfig());
   await tg.handle(msg('/id', 999, 999));
   assert.ok(lastText(tg).includes('Chat ID: 999'));
   const before = tg.sent.length;
   await tg.handle(msg('/status', 999, 999));
   await tg.handle(msg('/force', 999, 999));
-  assert.equal(tg.sent.length, before); // diabaikan tanpa suara
+  assert.equal(tg.sent.length, before); // ignored silently
 });
 
-test('perintah: /add validasi, dedupe, dan persist', async () => {
+test('command: /add validates, dedupes, persists', async () => {
   const p = tmpConfig();
   const bot = makeBot();
   const tg = makeTg(bot, p);
-  await tg.handle(msg('/add @Teman'));
-  assert.deepEqual(bot.config.targetUsers, ['Teman']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(p, 'utf8')).TARGET_USERS, ['Teman']);
-  await tg.handle(msg('/add teman'));
-  assert.ok(lastText(tg).includes('sudah ada'));
+  await tg.handle(msg('/add @Friend'));
+  assert.deepEqual(bot.config.targetUsers, ['Friend']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(p, 'utf8')).TARGET_USERS, ['Friend']);
+  await tg.handle(msg('/add friend'));
+  assert.ok(lastText(tg).includes('already a target'));
   await tg.handle(msg('/add ../x'));
-  assert.ok(lastText(tg).includes('tidak valid'));
+  assert.ok(lastText(tg).includes('Invalid username'));
   assert.equal(bot.config.targetUsers.length, 1);
 });
 
-test('perintah: /del hapus target', async () => {
+test('command: /del removes a target', async () => {
   const p = tmpConfig();
   const bot = makeBot(new BotConfig({ targetUsers: ['alice', 'bob'] }));
   const tg = makeTg(bot, p);
@@ -92,22 +92,22 @@ test('perintah: /del hapus target', async () => {
   assert.deepEqual(bot.config.targetUsers, ['bob']);
   assert.deepEqual(JSON.parse(fs.readFileSync(p, 'utf8')).TARGET_USERS, ['bob']);
   await tg.handle(msg('/del charlie'));
-  assert.ok(lastText(tg).includes('tidak ada'));
+  assert.ok(lastText(tg).includes('not in the target list'));
 });
 
-test('perintah: /msg ganti pesan dan persist', async () => {
+test('command: /msg changes message and persists', async () => {
   const p = tmpConfig();
   const bot = makeBot();
   const tg = makeTg(bot, p);
-  await tg.handle(msg('/msg halo jaga streak'));
-  assert.equal(bot.msg, 'halo jaga streak');
-  assert.equal(bot.config.messageToSend, 'halo jaga streak');
-  assert.equal(JSON.parse(fs.readFileSync(p, 'utf8')).MESSAGE_TO_SEND, 'halo jaga streak');
+  await tg.handle(msg('/msg keep our streak alive'));
+  assert.equal(bot.msg, 'keep our streak alive');
+  assert.equal(bot.config.messageToSend, 'keep our streak alive');
+  assert.equal(JSON.parse(fs.readFileSync(p, 'utf8')).MESSAGE_TO_SEND, 'keep our streak alive');
   await tg.handle(msg('/msg'));
-  assert.ok(lastText(tg).includes('Contoh'));
+  assert.ok(lastText(tg).includes('Example'));
 });
 
-test('perintah: /time validasi dan persist', async () => {
+test('command: /time validates and persists', async () => {
   const p = tmpConfig();
   const bot = makeBot();
   const tg = makeTg(bot, p);
@@ -115,12 +115,12 @@ test('perintah: /time validasi dan persist', async () => {
   assert.deepEqual(bot.config.targetSendTime, { hour: 7, minute: 30 });
   assert.deepEqual(JSON.parse(fs.readFileSync(p, 'utf8')).TARGET_SEND_TIME_HM, [7, 30]);
   await tg.handle(msg('/time 25:00'));
-  assert.ok(lastText(tg).includes('Format salah'));
+  assert.ok(lastText(tg).includes('Wrong format'));
   await tg.handle(msg('/time abc'));
-  assert.ok(lastText(tg).includes('Format salah'));
+  assert.ok(lastText(tg).includes('Wrong format'));
 });
 
-test('perintah: /run menjalankan siklus dan membalas hasil', async () => {
+test('command: /run runs a cycle and replies with result', async () => {
   const bot = makeBot();
   let called = 0;
   bot.runCycle = async (force, note) => { called++; assert.equal(force, false); note('ok'); return 3; };
@@ -128,10 +128,10 @@ test('perintah: /run menjalankan siklus dan membalas hasil', async () => {
   await tg.handle(msg('/run'));
   await tg.lastTask;
   assert.equal(called, 1);
-  assert.ok(lastText(tg).includes('Selesai: 3 aksi.'));
+  assert.ok(lastText(tg).includes('Done: 3 action(s).'));
 });
 
-test('perintah: /force meneruskan force=true', async () => {
+test('command: /force forwards force=true', async () => {
   const bot = makeBot();
   let sawForce = null;
   bot.runCycle = async (force, note) => { sawForce = force; return 0; };
@@ -141,7 +141,7 @@ test('perintah: /force meneruskan force=true', async () => {
   assert.equal(sawForce, true);
 });
 
-test('perintah: /run ditolak saat siklus berjalan', async () => {
+test('command: /run rejected while a cycle is running', async () => {
   const bot = makeBot();
   bot._busy = true;
   let called = 0;
@@ -149,36 +149,36 @@ test('perintah: /run ditolak saat siklus berjalan', async () => {
   const tg = makeTg(bot, tmpConfig());
   await tg.handle(msg('/run'));
   assert.equal(called, 0);
-  assert.ok(lastText(tg).includes('sedang berjalan'));
+  assert.ok(lastText(tg).includes('already running'));
 });
 
-test('perintah: /streaks menampilkan daftar', async () => {
+test('command: /streaks shows the list', async () => {
   const tg = makeTg(makeBot(), tmpConfig());
   await tg.handle(msg('/streaks'));
-  assert.ok(lastText(tg).includes('123 — 9 hari — active'));
+  assert.ok(lastText(tg).includes('123 — 9 days — active'));
 });
 
-test('perintah: /status tanpa error', async () => {
+test('command: /status works', async () => {
   const tg = makeTg(makeBot(), tmpConfig());
   await tg.handle(msg('/status'));
-  assert.ok(lastText(tg).includes('Sesi: valid'));
-  assert.ok(lastText(tg).includes('Jadwal harian: 12:00'));
+  assert.ok(lastText(tg).includes('Session: valid'));
+  assert.ok(lastText(tg).includes('Daily schedule: 12:00'));
 });
 
-test('send: pesan panjang dipecah, notify bisa dimatikan', async () => {
+test('send: long messages split, notify can be disabled', async () => {
   const tg = makeTg(makeBot(), tmpConfig(), [1, 2]);
   await tg.send(1, 'a'.repeat(8000));
   assert.equal(tg.sent.length, 3);
   tg.sent.length = 0;
   tg.notify = false;
-  await tg.notifyAdmins('hai');
+  await tg.notifyAdmins('hi');
   assert.equal(tg.sent.length, 0);
   tg.notify = true;
-  await tg.notifyAdmins('hai');
+  await tg.notifyAdmins('hi');
   assert.equal(tg.sent.length, 2);
 });
 
-test('lock: dua siklus tidak jalan bersamaan', async () => {
+test('lock: two cycles never run at once', async () => {
   const bot = new StreakBot(new BotConfig(), fakeAuth());
   let release;
   const gate = new Promise(r => { release = r; });
