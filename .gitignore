@@ -1,0 +1,7 @@
+node_modules/
+.env
+data/config.json
+data/cookies.json
+data/*.log
+*.log
+backups/
