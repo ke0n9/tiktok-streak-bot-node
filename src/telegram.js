@@ -1,6 +1,6 @@
 'use strict';
-// Kontrol bot lewat Telegram: long polling Bot API, tanpa dependensi npm.
-// Hanya ID di TELEGRAM_ADMIN_IDS yang boleh menjalankan perintah.
+// Telegram remote control: Bot API long polling, zero npm dependencies.
+// Only IDs listed in TELEGRAM_ADMIN_IDS may run commands.
 const fs = require('node:fs');
 const path = require('node:path');
 const { left } = require('./streaks');
@@ -8,18 +8,18 @@ const { left } = require('./streaks');
 const API = 'https://api.telegram.org';
 const CONFIG_PATH = path.join('data', 'config.json');
 const HELP = [
-  'Perintah yang tersedia:',
-  '/status — kondisi akun, sesi, dan jadwal',
-  '/streaks — daftar streak terbaru',
-  '/run — jalankan satu siklus sekarang',
-  '/force — kirim pesan ke semua kontak streak sekarang',
-  '/targets — lihat daftar TARGET_USERS',
-  '/add <username> — tambah target',
-  '/del <username> — hapus target',
-  '/msg <teks> — ganti pesan streak',
-  '/time HH:MM — ganti jam kirim harian',
-  '/logs — 15 baris log terakhir',
-  '/id — tampilkan ID chat/user',
+  'Available commands:',
+  '/status — account, session health, schedule',
+  '/streaks — latest streak list',
+  '/run — run one cycle now',
+  '/force — message every streak contact now',
+  '/targets — show the TARGET_USERS list',
+  '/add <username> — add a target',
+  '/del <username> — remove a target',
+  '/msg <text> — change the streak message',
+  '/time HH:MM — change the daily send time',
+  '/logs — last 15 log lines',
+  '/id — show chat/user ID',
 ].join('\n');
 
 function loadSettings(configPath = CONFIG_PATH) {
@@ -74,7 +74,7 @@ class TelegramController {
         signal: ctrl.signal,
       });
       const data = await res.json();
-      if (!data.ok) throw new Error(data.description || `telegram ${method} gagal`);
+      if (!data.ok) throw new Error(data.description || `telegram ${method} failed`);
       return data.result;
     } finally {
       clearTimeout(timer);
@@ -82,7 +82,7 @@ class TelegramController {
     }
   }
   async send(chatId, text) {
-    const chunks = String(text).match(/[\s\S]{1,3500}/g) || ['(kosong)'];
+    const chunks = String(text).match(/[\s\S]{1,3500}/g) || ['(empty)'];
     for (const chunk of chunks) {
       try { await this.call('sendMessage', { chat_id: chatId, text: chunk, disable_web_page_preview: true }); }
       catch (e) { this.log.error(`Telegram send: ${e.message}`); }
@@ -105,9 +105,9 @@ class TelegramController {
     if (cmd === '/id') return this.send(chatId, `Chat ID: ${chatId}\nUser ID: ${message.from?.id ?? '?'}`);
     if (!this.isAdmin(message)) {
       if (cmd === '/help' || cmd === '/start') {
-        return this.send(chatId, 'Bot ini privat. Cek ID kamu dengan /id, lalu minta admin menambahkannya ke TELEGRAM_ADMIN_IDS.');
+        return this.send(chatId, 'This bot is private. Get your ID with /id, then ask an admin to add it to TELEGRAM_ADMIN_IDS.');
       }
-      return; // perintah orang asing diabaikan tanpa suara
+      return; // strangers are ignored silently
     }
     const bot = this.bot;
     const cfg = bot.config;
@@ -119,86 +119,86 @@ class TelegramController {
         const sess = await bot.ready();
         const who = bot.auth.user.username || bot.auth.user.id || '?';
         return this.send(chatId, [
-          `Akun: @${who}`,
-          `Sesi: ${sess || 'valid'}`,
-          `Jadwal harian: ${hhmm(cfg.targetSendTime)} (TZ=${process.env.TZ || 'server'})`,
-          `Pesan: ${bot.msg}`,
-          `Target: ${cfg.targetUsers.length ? cfg.targetUsers.map(u => '@' + u).join(', ') : '(semua kontak streak)'}`,
-          `Siklus berjalan: ${bot._busy ? 'ya' : 'tidak'}`,
+          `Account: @${who}`,
+          `Session: ${sess || 'valid'}`,
+          `Daily schedule: ${hhmm(cfg.targetSendTime)} (TZ=${process.env.TZ || 'server'})`,
+          `Message: ${bot.msg}`,
+          `Targets: ${cfg.targetUsers.length ? cfg.targetUsers.map(u => '@' + u).join(', ') : '(all streak contacts)'}`,
+          `Cycle running: ${bot._busy ? 'yes' : 'no'}`,
         ].join('\n'));
       }
       case '/streaks': {
         try {
           const rows = await bot.streaks.fetch();
-          if (!rows.length) return this.send(chatId, 'Tidak ada streak aktif.');
+          if (!rows.length) return this.send(chatId, 'No active streaks.');
           const lines = rows.map(r =>
-            `${r.is_group ? 'grup ' : ''}${r.peer || r.id} — ${r.streak} hari — ${r.status} — sisa ${left(r.send_before || r.day_end)}`);
-          return this.send(chatId, `Streak (${rows.length}):\n` + lines.join('\n'));
-        } catch (e) { return this.send(chatId, `Gagal ambil streak: ${e.message}`); }
+            `${r.is_group ? 'group ' : ''}${r.peer || r.id} — ${r.streak} days — ${r.status} — ${left(r.send_before || r.day_end)} left`);
+          return this.send(chatId, `Streaks (${rows.length}):\n` + lines.join('\n'));
+        } catch (e) { return this.send(chatId, `Failed to fetch streaks: ${e.message}`); }
       }
       case '/run':
       case '/force': {
-        if (bot._busy) return this.send(chatId, 'Siklus sedang berjalan, tunggu selesai dulu.');
+        if (bot._busy) return this.send(chatId, 'A cycle is already running, wait for it to finish.');
         const force = cmd === '/force';
-        await this.send(chatId, force ? 'Menjalankan force send ke semua kontak streak...' : 'Menjalankan satu siklus...');
+        await this.send(chatId, force ? 'Force-sending to every streak contact...' : 'Running one cycle...');
         this.lastTask = (async () => {
           const notes = [];
           try {
             const count = await bot.runCycle(force, m => notes.push(m));
-            await this.send(chatId, `Selesai: ${count} aksi.\n` + notes.slice(-12).join('\n'));
-          } catch (e) { await this.send(chatId, `Siklus gagal: ${e.message}`); }
+            await this.send(chatId, `Done: ${count} action(s).\n` + notes.slice(-12).join('\n'));
+          } catch (e) { await this.send(chatId, `Cycle failed: ${e.message}`); }
         })();
         return;
       }
       case '/targets':
         return this.send(chatId, cfg.targetUsers.length
-          ? 'Target:\n' + cfg.targetUsers.map(u => '@' + u).join('\n')
-          : 'TARGET_USERS kosong (mode rawat semua streak).');
+          ? 'Targets:\n' + cfg.targetUsers.map(u => '@' + u).join('\n')
+          : 'TARGET_USERS is empty (maintain-all-streaks mode).');
       case '/add': {
         const u = arg.replace(/^@/, '').trim();
-        if (!/^[A-Za-z0-9._]{1,24}$/.test(u)) return this.send(chatId, 'Username tidak valid. Contoh: /add nama_teman');
-        if (cfg.targetUsers.some(x => x.toLowerCase() === u.toLowerCase())) return this.send(chatId, `@${u} sudah ada di target.`);
+        if (!/^[A-Za-z0-9._]{1,24}$/.test(u)) return this.send(chatId, 'Invalid username. Example: /add friend_name');
+        if (cfg.targetUsers.some(x => x.toLowerCase() === u.toLowerCase())) return this.send(chatId, `@${u} is already a target.`);
         cfg.targetUsers.push(u);
         patchConfig({ TARGET_USERS: cfg.targetUsers }, this.configPath);
-        return this.send(chatId, `Ditambahkan: @${u}`);
+        return this.send(chatId, `Added: @${u}`);
       }
       case '/del': {
         const u = arg.replace(/^@/, '').trim().toLowerCase();
         const before = cfg.targetUsers.length;
         cfg.targetUsers = cfg.targetUsers.filter(x => x.toLowerCase() !== u);
-        if (cfg.targetUsers.length === before) return this.send(chatId, `@${u} tidak ada di target.`);
+        if (cfg.targetUsers.length === before) return this.send(chatId, `@${u} is not in the target list.`);
         patchConfig({ TARGET_USERS: cfg.targetUsers }, this.configPath);
-        return this.send(chatId, `Dihapus: @${u}`);
+        return this.send(chatId, `Removed: @${u}`);
       }
       case '/msg': {
-        if (!arg) return this.send(chatId, 'Contoh: /msg 🔥 jaga streak ya');
+        if (!arg) return this.send(chatId, 'Example: /msg 🔥 keeping our streak alive');
         cfg.messageToSend = arg;
         bot.msg = arg;
         patchConfig({ MESSAGE_TO_SEND: arg }, this.configPath);
-        return this.send(chatId, `Pesan diubah: ${arg}`);
+        return this.send(chatId, `Message changed: ${arg}`);
       }
       case '/time': {
         const m = arg.match(/^(\d{1,2}):(\d{2})$/);
         const h = m ? Number(m[1]) : NaN, mi = m ? Number(m[2]) : NaN;
-        if (!m || h > 23 || mi > 59) return this.send(chatId, 'Format salah. Contoh: /time 12:30');
+        if (!m || h > 23 || mi > 59) return this.send(chatId, 'Wrong format. Example: /time 12:30');
         cfg.targetSendTime = { hour: h, minute: mi };
         patchConfig({ TARGET_SEND_TIME_HM: [h, mi] }, this.configPath);
-        return this.send(chatId, `Jadwal harian diubah: ${hhmm(cfg.targetSendTime)} (TZ=${process.env.TZ || 'server'})`);
+        return this.send(chatId, `Daily schedule changed: ${hhmm(cfg.targetSendTime)} (TZ=${process.env.TZ || 'server'})`);
       }
       case '/logs': {
         try {
           const lines = fs.readFileSync(cfg.logFilename, 'utf8').trimEnd().split('\n');
-          return this.send(chatId, lines.slice(-15).join('\n') || '(log kosong)');
-        } catch { return this.send(chatId, 'Log belum ada.'); }
+          return this.send(chatId, lines.slice(-15).join('\n') || '(log empty)');
+        } catch { return this.send(chatId, 'Log file not found yet.'); }
       }
       default:
-        return this.send(chatId, 'Perintah tidak dikenal. Coba /help');
+        return this.send(chatId, 'Unknown command. Try /help');
     }
   }
   async start() {
     if (this.running) return;
     this.running = true;
-    this.log.info(`Telegram control aktif (admin: ${this.admins.length ? this.admins.join(', ') : 'BELUM DISET — semua perintah ditolak'})`);
+    this.log.info(`Telegram control active (admins: ${this.admins.length ? this.admins.join(', ') : 'NOT SET — all commands will be rejected'})`);
     let backoff = 3000;
     while (this.running) {
       try {
