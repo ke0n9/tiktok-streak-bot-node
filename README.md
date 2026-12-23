@@ -2,14 +2,14 @@
 
 <p align="center">
   <b>Never lose a TikTok streak again.</b><br/>
-  Daily streak messages on autopilot, lost-streak restore, and full remote control
-  from Telegram — in pure Node.js with <b>zero npm dependencies</b>.
+  Daily streak messages on autopilot, lost-streak restore, and a fully interactive
+  Telegram remote — in pure Node.js with <b>zero npm dependencies</b>.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2018.17-339933?logo=node.js&logoColor=white" alt="Node.js">
   <img src="https://img.shields.io/badge/dependencies-0-2ea44f" alt="Zero dependencies">
-  <img src="https://img.shields.io/badge/Telegram-remote%20control-26A5E4?logo=telegram&logoColor=white" alt="Telegram">
+  <img src="https://img.shields.io/badge/Telegram-interactive%20remote-26A5E4?logo=telegram&logoColor=white" alt="Telegram">
   <img src="https://img.shields.io/badge/Pterodactyl-ready-f5a623" alt="Pterodactyl ready">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
@@ -30,10 +30,13 @@
 | 🎯 **Target mode** | Fill `TARGET_USERS` to message exact usernames every cycle, regardless of streak status |
 | 🔄 **Auto-restore** | Restores lost streaks automatically while restores are available |
 | ⏰ **Daily scheduler** | Timezone-aware, 2-minute trigger window, exactly once per day |
-| 🤖 **Telegram remote** | Admin-only commands: status, streaks, force-send, edit message/time/targets live |
+| 🤖 **Telegram remote** | Admin-only commands; config edits from chat apply instantly and persist |
+| 🎛️ **Interactive UI** | Command menu, persistent button keyboard, and inline chat buttons with confirmations |
+| 👥 **Contacts & lookup** | `/friends` contact list, `/whois` profile cards, `/dm` one-off messages |
 | 🔔 **Notifications** | Every scheduled cycle reports its result straight to your Telegram |
+| ⚡ **Cached & lean** | Conversation cache (5 min TTL), profile cache (6 h TTL), anti-overlap cycle lock |
 | 🧠 **Protocol-accurate** | 64-bit IDs handled with BigInt; per-request ES256 ticket-guard / DPoP proofs |
-| 🛡️ **Crash-resistant** | Network and session failures are logged and retried — the bot keeps running |
+| 🛡️ **Crash-resistant** | Network and session failures are logged and retried with backoff — the bot keeps running |
 
 ## 🚀 Quick start
 
@@ -46,10 +49,10 @@
 4. Run it:
 
 ```bash
-node index.js            # daily scheduler + Telegram control
+node index.js            # daily scheduler + Telegram remote
 node index.js --oneshot  # run a single cycle and exit
 node index.js --force    # message every streak contact right now
-npm test                 # 35 unit tests, still zero deps
+npm test                 # 48 unit tests, still zero deps
 ```
 
 ## ⚙️ Configuration
@@ -76,29 +79,46 @@ npm test                 # 35 unit tests, still zero deps
 | `TEST_MODE` | `true` = run one cycle and exit |
 | `TELEGRAM_*` | Telegram remote control (see below) |
 
-## 🤖 Telegram control
+## 🤖 Telegram remote
 
 1. Talk to **@BotFather** → `/newbot` → copy the token.
 2. Set `TELEGRAM_BOT_TOKEN` (config file or panel variable), restart.
 3. Send `/id` to your bot → put your User ID into `TELEGRAM_ADMIN_IDS` → restart.
 
+**Three layers of UI, all automatic:**
+
+- **Command menu** — the bot registers its commands at startup, so the `/` menu beside
+  the input field lists every command with a description.
+- **Button keyboard** — `/menu` opens a persistent keyboard above the input
+  (Status, Streaks, Friends, Run, Targets, Help). Tapping a button sends the command
+  for you; `/hide` removes the keyboard.
+- **Inline buttons** — replies carry action buttons (refresh, run, streaks, friends…).
+  Starting the broadcast from a button asks for confirmation first
+  (✅ Yes / ❌ Cancel); typing `/force` directly stays immediate.
+
 | Command | What it does |
 |---|---|
 | `/status` | Account, session health, schedule, targets |
 | `/streaks` | Live streak list with time left |
+| `/friends` | DM contact list (with streak days when known) |
+| `/whois <username>` | Profile card: followers, following, hearts, videos, bio |
+| `/dm <username> <text>` | Send a one-off DM (existing conversation required) |
 | `/run` | Run one cycle right now |
 | `/force` | Message every streak contact right now |
 | `/targets` `/add` `/del` | Manage `TARGET_USERS` |
 | `/msg <text>` | Change the streak message |
 | `/time HH:MM` | Change the daily send time |
+| `/menu` `/hide` | Show / hide the persistent button keyboard |
 | `/logs` | Last 15 log lines |
 | `/id` | Show chat / user ID |
+| `/help` | Command list |
 
 Changes made from Telegram apply instantly **and** persist to `data/config.json`.
 Only whitelisted admin IDs are served — everyone else is silently ignored.
 
-> **You:** `/streaks`
-> **Bot:** Streak (2): `7412…567 — 42 days — active — 6h 12m left`
+> **You:** `/status`
+> **Bot:** Account: @you · Session: valid · Daily schedule: 12:00 (TZ=Asia/Jakarta)
+> **Buttons:** `🔄 Refresh` `▶️ Run` `🔥 Streaks` `👥 Friends` `⚠️ Force send…`
 
 ## 🖥️ Deploy on Pterodactyl
 
@@ -123,32 +143,34 @@ No `TZ` variable in your egg? Add this as line 2 of `index.js`:
 
 ```text
 index.js            entry point: scheduler + logger + status server
-src/protobuf.js     protobuf encode/decode (BigInt-safe)
+src/protobuf.js     protobuf wire encode/decode (BigInt-safe)
 src/signing.js      per-request ES256 proofs (dpop+jwt)
 src/auth.js         cookies, session login, web params, HTTP client
 src/config.js       config loading & validation
-src/inbox.js        conversations + DM sending
+src/inbox.js        conversations, DM sending, profile lookup + caches
 src/streaks.js      streak status + restore
 src/bot.js          cycle orchestration (anti-overlap lock)
-src/telegram.js     Telegram remote (long polling)
+src/telegram.js     Telegram remote: commands, keyboards, inline buttons
 test/               unit tests (node --test)
-data/               your config + cookies (from .example)
+data/               your config + cookies (created from .example)
 ```
 
 ## 🔐 Security
 
-- **Never commit `data/cookies.json` or `data/config.json`** — they hold full account access and the bot token. `.gitignore` excludes them, but manual web uploads bypass it; only the `.example` files belong in this repo.
-- Token leaked? `/revoke` in BotFather. Cookies leaked? Log out all TikTok sessions.
-- Session expired → `/status` replies `bad session` → re-export fresh cookies.
-- Run one instance per bot token.
+- **Never commit `data/cookies.json` or `data/config.json`.** They contain full account
+  access and your bot token. `.gitignore` excludes them, but manual web uploads bypass
+  `.gitignore` — only the `.example` files belong in this repo.
+- Token leaked? `/revoke` it in BotFather. Cookies leaked? Log out all TikTok sessions.
+- TikTok sessions expire — if `/status` reports `bad session`, re-export fresh cookies.
+- Run **one instance per bot token** (two pollers fight over updates).
 
 ## ⚠️ Disclaimer
 
 This project automates a private TikTok API and may violate TikTok's Terms of Service.
-Personal use only — one message per friend per day, never spam.
-Any restriction on your account is your own responsibility.
+Use it on your own account, reasonably (one message per friend per day) — never for spam.
+You are responsible for any restrictions on your account.
 
 ## 🙏 Credits
 
 Original Python project: [theremila/tiktok-streak-bot](https://github.com/theremila/tiktok-streak-bot) by **theremila**.
-This Node.js port + Telegram control is released under the **MIT License** — see [LICENSE](LICENSE).
+This Node.js port + Telegram remote is released under the **MIT License** — see [LICENSE](LICENSE).
