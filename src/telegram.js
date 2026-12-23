@@ -11,6 +11,9 @@ const HELP = [
   'Available commands:',
   '/status — account, session health, schedule',
   '/streaks — latest streak list',
+  '/friends — list DM contacts',
+  '/whois <username> — profile info',
+  '/dm <username> <text> — send a one-off DM',
   '/run — run one cycle now',
   '/force — message every streak contact now',
   '/targets — show the TARGET_USERS list',
@@ -135,6 +138,51 @@ class TelegramController {
             `${r.is_group ? 'group ' : ''}${r.peer || r.id} — ${r.streak} days — ${r.status} — ${left(r.send_before || r.day_end)} left`);
           return this.send(chatId, `Streaks (${rows.length}):\n` + lines.join('\n'));
         } catch (e) { return this.send(chatId, `Failed to fetch streaks: ${e.message}`); }
+      }
+      case '/friends': {
+        try {
+          const convs = await bot.inbox.load();
+          const entries = Object.values(convs);
+          if (!entries.length) return this.send(chatId, 'No conversations found.');
+          const my = String(bot.auth.user.id || '');
+          const lines = entries.slice(0, 50).map(c => {
+            let peer = '';
+            if (c.cid.startsWith('0:1:')) {
+              const p = c.cid.split(':');
+              if (p.length >= 4) peer = p[2] === my ? p[3] : p[2];
+            }
+            const st = bot.streaks.rows[peer]?.streak;
+            return `${peer || c.cid} — ${c.type === 2 ? 'group' : 'dm'}${st ? ` — ${st}d streak` : ''}`;
+          });
+          return this.send(chatId, `Conversations (${entries.length}):\n` + lines.join('\n'));
+        } catch (e) { return this.send(chatId, `Failed to load conversations: ${e.message}`); }
+      }
+      case '/whois': {
+        if (!arg) return this.send(chatId, 'Example: /whois username');
+        try {
+          const p = await bot.inbox.profileInfo(arg.split(/\s+/)[0]);
+          return this.send(chatId, [
+            `@${p.username} (${p.uid})`,
+            `Nickname: ${p.nickname || '-'}`,
+            `Followers: ${p.followers} | Following: ${p.following}`,
+            `Hearts: ${p.hearts} | Videos: ${p.videos}`,
+            `Verified: ${p.verified ? 'yes' : 'no'} | Private: ${p.privateAccount ? 'yes' : 'no'}`,
+            p.signature ? `Bio: ${p.signature}` : null,
+          ].filter(Boolean).join('\n'));
+        } catch (e) { return this.send(chatId, `Lookup failed: ${e.message}`); }
+      }
+      case '/dm': {
+        const sp = arg.indexOf(' ');
+        const uname = sp === -1 ? '' : arg.slice(0, sp);
+        const body = sp === -1 ? '' : arg.slice(sp + 1).trim();
+        if (!uname || !body) return this.send(chatId, 'Example: /dm username hello there');
+        try {
+          const uid = await bot.inbox.resolveUsername(uname);
+          const res = await bot.inbox.send(uid, body);
+          if (res.ok) return this.send(chatId, `Delivered to @${uname} (id ${res.message_id}).`);
+          if (res.code === -4) return this.send(chatId, `No existing conversation with @${uname} — open a chat with them once in the app first.`);
+          return this.send(chatId, `Send failed: code=${res.code} msg=${res.msg}`);
+        } catch (e) { return this.send(chatId, `Lookup failed: ${e.message}`); }
       }
       case '/run':
       case '/force': {
