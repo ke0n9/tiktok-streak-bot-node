@@ -13,6 +13,9 @@ const HDR = {
   Accept: 'application/x-protobuf',
   Referer: 'https://www.tiktok.com/messages',
 };
+const CONV_TTL_MS = 5 * 60 * 1000;
+const CONV_REFRESH_GAP_MS = 60 * 1000;
+const PROFILE_TTL_MS = 6 * 60 * 60 * 1000;
 const now = () => Math.floor(Date.now() / 1000);
 const REHYDRATION = /<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/;
 
@@ -22,6 +25,9 @@ class Inbox {
     this.last = {};
     this.convs = {};
     this.context = null;
+    this.loaded = false;
+    this.loadedAt = 0;
+    this.profileCache = new Map();
   }
   async _context() {
     if (this.context) return this.context;
@@ -41,19 +47,40 @@ class Inbox {
     if (this.auth.cookies.msToken) params.msToken = this.auth.cookies.msToken;
     return params;
   }
-  async resolveUsername(username) {
+  async profileInfo(username) {
     username = String(username).replace(/^@/, '');
     if (!/^[A-Za-z0-9._]{1,24}$/.test(username)) throw new Error('invalid username');
+    const key = username.toLowerCase();
+    const hit = this.profileCache.get(key);
+    if (hit && Date.now() - hit.at < PROFILE_TTL_MS) return hit.info;
     const r = await this.auth.client.get(`https://www.tiktok.com/@${username}`);
     if (r.status < 200 || r.status >= 300) throw new Error(`profile HTTP ${r.status}`);
     const m = r.text.match(REHYDRATION);
     if (!m) throw new Error('profile data unavailable');
-    const profile = JSON.parse(m[1]).__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo?.user || {};
-    const uid = String(profile.id || '');
-    if (String(profile.uniqueId || '').toLowerCase() !== username.toLowerCase() || !/^[0-9]+$/.test(uid)) {
+    const detail = JSON.parse(m[1]).__DEFAULT_SCOPE__?.['webapp.user-detail'] || {};
+    const user = detail.userInfo?.user || {};
+    const stats = detail.userInfo?.stats || {};
+    const uid = String(user.id || '');
+    if (String(user.uniqueId || '').toLowerCase() !== key || !/^[0-9]+$/.test(uid)) {
       throw new Error('profile does not match username');
     }
-    return uid;
+    const info = {
+      uid,
+      username: String(user.uniqueId || username),
+      nickname: String(user.nickname || ''),
+      signature: String(user.signature || ''),
+      verified: !!user.verified,
+      privateAccount: !!user.privateAccount,
+      followers: Number(stats.followerCount || 0),
+      following: Number(stats.followingCount || 0),
+      hearts: Number(stats.heartCount || stats.heart || 0),
+      videos: Number(stats.videoCount || 0),
+    };
+    this.profileCache.set(key, { info, at: Date.now() });
+    return info;
+  }
+  async resolveUsername(username) {
+    return (await this.profileInfo(username)).uid;
   }
   async _pack(cmd, field, body, guard) {
     const ctx = await this._context();
@@ -80,7 +107,8 @@ class Inbox {
     ]);
   }
   async load(force = false) {
-    if (Object.keys(this.convs).length && !force) return this.convs;
+    const fresh = this.loaded && (Date.now() - this.loadedAt < CONV_TTL_MS);
+    if (fresh && !force) return this.convs;
     const r = await this.auth.client.post(INIT, {
       params: this._params(),
       content: await this._pack(203, 203, vi(1, 0)),
@@ -113,6 +141,8 @@ class Inbox {
         }
       }
       this.convs = out;
+      this.loaded = true;
+      this.loadedAt = Date.now();
       return out;
     } catch { return this.convs; }
   }
@@ -126,8 +156,10 @@ class Inbox {
     await this.load();
     const want = [cid, `0:1:${peer}:${my}`, `0:1:${my}:${peer}`].filter(Boolean);
     for (const k of want) if (this.convs[k]) return this.convs[k];
-    await this.load(true);
-    for (const k of want) if (this.convs[k]) return this.convs[k];
+    if (Date.now() - this.loadedAt >= CONV_REFRESH_GAP_MS) {
+      await this.load(true);
+      for (const k of want) if (this.convs[k]) return this.convs[k];
+    }
     return null;
   }
   async send(peer, text, conversationId = '', convType = 1) {
