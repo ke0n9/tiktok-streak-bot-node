@@ -21,9 +21,55 @@ const HELP = [
   '/del <username> — remove a target',
   '/msg <text> — change the streak message',
   '/time HH:MM — change the daily send time',
+  '/menu — show the button keyboard',
+  '/hide — hide the button keyboard',
   '/logs — last 15 log lines',
   '/id — show chat/user ID',
 ].join('\n');
+
+const COMMANDS = [
+  { command: 'status', description: 'Account, session health, schedule' },
+  { command: 'streaks', description: 'Latest streak list with time left' },
+  { command: 'friends', description: 'List DM contacts' },
+  { command: 'whois', description: 'Profile info: /whois username' },
+  { command: 'dm', description: 'One-off DM: /dm username text' },
+  { command: 'run', description: 'Run one cycle now' },
+  { command: 'force', description: 'Message every streak contact now' },
+  { command: 'targets', description: 'Show the TARGET_USERS list' },
+  { command: 'add', description: 'Add a target: /add username' },
+  { command: 'del', description: 'Remove a target: /del username' },
+  { command: 'msg', description: 'Change streak message: /msg text' },
+  { command: 'time', description: 'Change daily send time: /time HH:MM' },
+  { command: 'menu', description: 'Show the button keyboard' },
+  { command: 'hide', description: 'Hide the button keyboard' },
+  { command: 'logs', description: 'Last 15 log lines' },
+  { command: 'id', description: 'Show chat/user ID' },
+  { command: 'help', description: 'Command list' },
+];
+
+const MENU_ROWS = [
+  ['📊 Status', '🔥 Streaks'],
+  ['👥 Friends',▶️ Run'],
+  ['🎯 Targets', '⚙️ Help'],
+  ['🙈 Hide menu'],
+];
+const MENU_LABELS = {
+  '📊 Status': '/status',
+  '🔥 Streaks': '/streaks',
+  '👥 Friends': '/friends',
+  '▶️ Run': '/run',
+  '🎯 Targets': '/targets',
+  '⚙️ Help': '/help',
+  '🙈 Hide menu': '/hide',
+};
+const kb = rows => ({ inline_keyboard: rows.map(r => r.map(([text, data]) => ({ text, callback_data: data }))) });
+const STATUS_KB = kb([
+  [['🔄 Refresh', 'status'], ['▶️ Run', 'run']],
+  [['🔥 Streaks', 'streaks'], ['👥 Friends', 'friends']],
+  [['⚠️ Force send…', 'force_ask']],
+]);
+const LIST_KB = what => kb([[['🔄 Refresh', what], ['▶️ Run', 'run']]]);
+const DONE_KB = kb([[['📊 Status', 'status'], ['🔥 Streaks', 'streaks']]]);
 
 function loadSettings(configPath = CONFIG_PATH) {
   let raw = {};
@@ -84,12 +130,18 @@ class TelegramController {
       this.controllers.delete(ctrl);
     }
   }
-  async send(chatId, text) {
+  async send(chatId, text, extra = {}) {
     const chunks = String(text).match(/[\s\S]{1,3500}/g) || ['(empty)'];
-    for (const chunk of chunks) {
-      try { await this.call('sendMessage', { chat_id: chatId, text: chunk, disable_web_page_preview: true }); }
+    for (let i = 0; i < chunks.length; i++) {
+      const payload = { chat_id: chatId, text: chunks[i], disable_web_page_preview: true };
+      if (extra.reply_markup && i === chunks.length - 1) payload.reply_markup = extra.reply_markup;
+      try { await this.call('sendMessage', payload); }
       catch (e) { this.log.error(`Telegram send: ${e.message}`); }
     }
+  }
+  async edit(chatId, messageId, text) {
+    try { await this.call('editMessageText', { chat_id: chatId, message_id: messageId, text }); }
+    catch (e) { this.log.error(`Telegram edit: ${e.message}`); }
   }
   async notifyAdmins(text) {
     if (!this.notify) return;
@@ -98,8 +150,13 @@ class TelegramController {
   isAdmin(message) {
     return this.admins.includes(message.from?.id) || this.admins.includes(message.chat?.id);
   }
+  async registerCommands() {
+    try { await this.call('setMyCommands', { commands: COMMANDS }); }
+    catch (e) { this.log.error(`Telegram setMyCommands: ${e.message}`); }
+  }
   async handle(message) {
-    const text = String(message.text || '').trim();
+    let text = String(message.text || '').trim();
+    if (MENU_LABELS[text]) text = MENU_LABELS[text];
     if (!text.startsWith('/')) return;
     const chatId = message.chat.id;
     const [cmdRaw, ...rest] = text.split(/\s+/);
@@ -117,7 +174,15 @@ class TelegramController {
     switch (cmd) {
       case '/start':
       case '/help':
-        return this.send(chatId, HELP);
+        return this.send(chatId, HELP, { reply_markup: kb([[['📊 Status', 'status'], ['🔥 Streaks', 'streaks']], [['⌨️ Show menu', 'menu']]]) });
+      case '/menu':
+        return this.send(chatId, '⌨️ Menu keyboard enabled. Tap a button instead of typing.', {
+          reply_markup: { keyboard: MENU_ROWS, resize_keyboard: true, is_persistent: true },
+        });
+      case '/hide':
+        return this.send(chatId, '🙈 Menu keyboard hidden. Bring it back with /menu.', {
+          reply_markup: { remove_keyboard: true },
+        });
       case '/status': {
         const sess = await bot.ready();
         const who = bot.auth.user.username || bot.auth.user.id || '?';
@@ -128,22 +193,22 @@ class TelegramController {
           `Message: ${bot.msg}`,
           `Targets: ${cfg.targetUsers.length ? cfg.targetUsers.map(u => '@' + u).join(', ') : '(all streak contacts)'}`,
           `Cycle running: ${bot._busy ? 'yes' : 'no'}`,
-        ].join('\n'));
+        ].join('\n'), { reply_markup: STATUS_KB });
       }
       case '/streaks': {
         try {
           const rows = await bot.streaks.fetch();
-          if (!rows.length) return this.send(chatId, 'No active streaks.');
+          if (!rows.length) return this.send(chatId, 'No active streaks.', { reply_markup: LIST_KB('streaks') });
           const lines = rows.map(r =>
             `${r.is_group ? 'group ' : ''}${r.peer || r.id} — ${r.streak} days — ${r.status} — ${left(r.send_before || r.day_end)} left`);
-          return this.send(chatId, `Streaks (${rows.length}):\n` + lines.join('\n'));
+          return this.send(chatId, `Streaks (${rows.length}):\n` + lines.join('\n'), { reply_markup: LIST_KB('streaks') });
         } catch (e) { return this.send(chatId, `Failed to fetch streaks: ${e.message}`); }
       }
       case '/friends': {
         try {
           const convs = await bot.inbox.load();
           const entries = Object.values(convs);
-          if (!entries.length) return this.send(chatId, 'No conversations found.');
+          if (!entries.length) return this.send(chatId, 'No conversations found.', { reply_markup: LIST_KB('friends') });
           const my = String(bot.auth.user.id || '');
           const lines = entries.slice(0, 50).map(c => {
             let peer = '';
@@ -154,7 +219,7 @@ class TelegramController {
             const st = bot.streaks.rows[peer]?.streak;
             return `${peer || c.cid} — ${c.type === 2 ? 'group' : 'dm'}${st ? ` — ${st}d streak` : ''}`;
           });
-          return this.send(chatId, `Conversations (${entries.length}):\n` + lines.join('\n'));
+          return this.send(chatId, `Conversations (${entries.length}):\n` + lines.join('\n'), { reply_markup: LIST_KB('friends') });
         } catch (e) { return this.send(chatId, `Failed to load conversations: ${e.message}`); }
       }
       case '/whois': {
@@ -193,7 +258,7 @@ class TelegramController {
           const notes = [];
           try {
             const count = await bot.runCycle(force, m => notes.push(m));
-            await this.send(chatId, `Done: ${count} action(s).\n` + notes.slice(-12).join('\n'));
+            await this.send(chatId, `Done: ${count} action(s).\n` + notes.slice(-12).join('\n'), { reply_markup: DONE_KB });
           } catch (e) { await this.send(chatId, `Cycle failed: ${e.message}`); }
         })();
         return;
@@ -243,20 +308,50 @@ class TelegramController {
         return this.send(chatId, 'Unknown command. Try /help');
     }
   }
+  async handleCallback(cq) {
+    const ack = text => this.call('answerCallbackQuery', { callback_query_id: cq.id, ...(text ? { text } : {}) }).catch(() => {});
+    const pseudo = { from: cq.from, chat: cq.message?.chat || {} };
+    if (!this.isAdmin(pseudo)) return ack('Not authorized.');
+    const chatId = cq.message?.chat?.id;
+    if (!chatId) return ack();
+    const asCommand = t => this.handle({ ...pseudo, text: t });
+    switch (String(cq.data || '')) {
+      case 'status': await ack('Refreshing…'); return asCommand('/status');
+      case 'streaks': await ack('Fetching…'); return asCommand('/streaks');
+      case 'friends': await ack('Loading…'); return asCommand('/friends');
+      case 'run': await ack('Starting…'); return asCommand('/run');
+      case 'menu': await ack(); return asCommand('/menu');
+      case 'force_ask':
+        await ack();
+        return this.send(chatId, '⚠️ Send the streak message to EVERY streak contact now?', {
+          reply_markup: kb([[['✅ Yes, send', 'force_yes'], ['❌ Cancel', 'force_no']]]),
+        });
+      case 'force_yes':
+        await ack('Force send started');
+        await this.edit(chatId, cq.message.message_id, '⚠️ Force send confirmed.');
+        return asCommand('/force');
+      case 'force_no':
+        await ack('Cancelled');
+        return this.edit(chatId, cq.message.message_id, '❌ Cancelled.');
+      default: return ack();
+    }
+  }
   async start() {
     if (this.running) return;
     this.running = true;
     this.log.info(`Telegram control active (admins: ${this.admins.length ? this.admins.join(', ') : 'NOT SET — all commands will be rejected'})`);
+    await this.registerCommands();
     let backoff = 3000;
     while (this.running) {
       try {
-        const updates = await this.call('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message'] });
+        const updates = await this.call('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] });
         backoff = 3000;
         for (const u of updates) {
           this.offset = u.update_id + 1;
-          if (!u.message) continue;
-          try { await this.handle(u.message); }
-          catch (e) { this.log.error(`Telegram handler: ${e.message}`); }
+          try {
+            if (u.message) await this.handle(u.message);
+            else if (u.callback_query) await this.handleCallback(u.callback_query);
+          } catch (e) { this.log.error(`Telegram handler: ${e.message}`); }
         }
       } catch (e) {
         if (!this.running) break;
