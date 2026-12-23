@@ -192,3 +192,86 @@ test('lock: two cycles never run at once', async () => {
   assert.equal(await p1, 5);
   assert.equal(bot._busy, false);
 });
+test('command: /whois prints profile card', async () => {
+  const bot = makeBot();
+  bot.inbox = { profileInfo: async () => ({ uid: '123', username: 'alice', nickname: 'Al', signature: '', verified: false, privateAccount: false, followers: 10, following: 5, hearts: 99, videos: 3 }) };
+  const tg = makeTg(bot, tmpConfig());
+  await tg.handle(msg('/whois alice'));
+  assert.ok(lastText(tg).includes('@alice (123)'));
+  assert.ok(lastText(tg).includes('Followers: 10'));
+});
+
+test('command: /dm sends one message', async () => {
+  const bot = makeBot();
+  const calls = [];
+  bot.inbox = { resolveUsername: async () => '123', send: async (...a) => { calls.push(a); return { ok: true, message_id: '777' }; } };
+  const tg = makeTg(bot, tmpConfig());
+  await tg.handle(msg('/dm alice hello there'));
+  assert.deepEqual(calls, [['123', 'hello there']]);
+  assert.ok(lastText(tg).includes('Delivered to @alice'));
+});
+
+test('command: /friends lists conversations with streak days', async () => {
+  const bot = makeBot();
+  bot.auth = { user: { username: 'owner', id: '1' }, okSess: () => true };
+  bot.inbox = { load: async () => ({
+    '0:1:123:1': { cid: '0:1:123:1', type: 1, short: 1n },
+    '0:1:1:456': { cid: '0:1:1:456', type: 1, short: 2n },
+  }) };
+  bot.streaks.rows = { '456': { streak: 7 } };
+  const tg = makeTg(bot, tmpConfig());
+  await tg.handle(msg('/friends'));
+  assert.ok(lastText(tg).includes('123 — dm'));
+  assert.ok(lastText(tg).includes('456 — dm — 7d streak'));
+});
+test('ui: /menu shows reply keyboard, /hide removes it', async () => {
+  const tg = makeTg(makeBot(), tmpConfig());
+  await tg.handle(msg('/menu'));
+  assert.ok(Array.isArray(tg.sent[tg.sent.length - 1][1].reply_markup.keyboard));
+  await tg.handle(msg('/hide'));
+  assert.equal(tg.sent[tg.sent.length - 1][1].reply_markup.remove_keyboard, true);
+});
+
+test('ui: keyboard button label maps to its command', async () => {
+  const tg = makeTg(makeBot(), tmpConfig());
+  await tg.handle(msg('📊 Status'));
+  assert.ok(lastText(tg).includes('Session: valid'));
+});
+
+test('ui: /status carries inline buttons incl. force confirmation', async () => {
+  const tg = makeTg(makeBot(), tmpConfig());
+  await tg.handle(msg('/status'));
+  const mk = tg.sent[tg.sent.length - 1][1].reply_markup.inline_keyboard;
+  assert.ok(mk.some(row => row.some(b => b.callback_data === 'force_ask')));
+});
+
+test('ui: force button asks confirmation, yes runs, no cancels', async () => {
+  const bot = makeBot();
+  let sawForce = null;
+  bot.runCycle = async (force) => { sawForce = force; return 0; };
+  const tg = makeTg(bot, tmpConfig());
+  const cq = d => ({ id: '1', from: { id: 42 }, message: { chat: { id: 42 }, message_id: 9 }, data: d });
+  await tg.handleCallback(cq('force_ask'));
+  assert.ok(lastText(tg).includes('EVERY streak contact'));
+  await tg.handleCallback(cq('force_no'));
+  assert.ok(tg.sent.some(([m, p]) => m === 'editMessageText' && p.text === '❌ Cancelled.'));
+  assert.equal(sawForce, null);
+  await tg.handleCallback(cq('force_yes'));
+  await tg.lastTask;
+  assert.equal(sawForce, true);
+});
+
+test('ui: stranger callback is rejected', async () => {
+  const tg = makeTg(makeBot(), tmpConfig());
+  await tg.handleCallback({ id: '1', from: { id: 999 }, message: { chat: { id: 42 }, message_id: 9 }, data: 'run' });
+  assert.equal(tg.sent.length, 1);
+  assert.equal(tg.sent[0][0], 'answerCallbackQuery');
+  assert.equal(tg.sent[0][1].text, 'Not authorized.');
+});
+
+test('ui: registerCommands publishes the command menu', async () => {
+  const tg = makeTg(makeBot(), tmpConfig());
+  await tg.registerCommands();
+  assert.equal(tg.sent[0][0], 'setMyCommands');
+  assert.ok(tg.sent[0][1].commands.length >= 10);
+});
