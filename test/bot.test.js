@@ -303,3 +303,19 @@ test('config: validasi dan dedupe saat load', () => {
   assert.throws(() => BotConfig.load(file), /TARGET_USERS/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+test('profile: info parsed and cached across resolve + whois', async () => {
+  const payload = { __DEFAULT_SCOPE__: { 'webapp.user-detail': { userInfo: {
+    user: { uniqueId: 'Alice', id: '123', nickname: 'Al', signature: 'hi', verified: true, privateAccount: false },
+    stats: { followerCount: 10, followingCount: 5, heartCount: 99, videoCount: 3 },
+  } } } };
+  let gets = 0;
+  const auth = fakeAuth();
+  auth.client.get = async () => { gets++; return res(`<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">${JSON.stringify(payload)}</script>`); };
+  const inbox = new Inbox(auth);
+  const info = await inbox.profileInfo('@alice');
+  assert.equal(info.uid, '123');
+  assert.equal(info.followers, 10);
+  assert.equal(info.hearts, 99);
+  assert.equal(await inbox.resolveUsername('alice'), '123');
+  assert.equal(gets, 1);
+});
